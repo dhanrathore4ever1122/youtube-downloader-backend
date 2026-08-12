@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: personal-video-downloader
+    runtime: docker
+    plan: free
+    autoDeploy: true
+    healthCheckPath: /
