@@ -12,58 +12,104 @@ CORS(app)
 
 YTDLP = shutil.which("yt-dlp")
 
-@app.get("/")
+
+@app.route("/", methods=["GET"])
+def home():
+    return jsonify({
+        "status": "ok",
+        "message": "YouTube downloader backend is running"
+    })
+
+
+@app.route("/health", methods=["GET"])
 def health():
-    return jsonify(status="ok")
+    return jsonify({"status": "ok"})
 
-def is_youtube_url(url: str) -> bool:
-    return bool(re.match(r"^https?://(www\.)?(youtube\.com|youtu\.be)/", url, re.I))
 
-@app.post("/download")
+def is_youtube_url(url):
+    return bool(
+        re.match(
+            r"^https?://(www\.)?(youtube\.com|youtu\.be)/",
+            url,
+            re.I
+        )
+    )
+
+
+@app.route("/download", methods=["POST"])
 def download():
+
     if not YTDLP:
-        return jsonify(error="yt-dlp is not installed on the server."), 500
+        return jsonify({
+            "error": "yt-dlp is not installed on the server."
+        }), 500
 
     data = request.get_json(silent=True) or {}
+
     url = (data.get("url") or "").strip()
     mode = data.get("mode", "video")
     quality = str(data.get("quality", "720"))
 
     if not url or not is_youtube_url(url):
-        return jsonify(error="Please provide a valid YouTube URL."), 400
+        return jsonify({
+            "error": "Please provide a valid YouTube URL."
+        }), 400
 
-    temp_dir = Path(tempfile.mkdtemp(prefix="personal_downloader_"))
-    output_template = str(temp_dir / "%(title).120s [%(id)s].%(ext)s")
+    temp_dir = Path(
+        tempfile.mkdtemp(prefix="youtube_download_")
+    )
+
+    output_template = str(
+        temp_dir / "%(title).120s [%(id)s].%(ext)s"
+    )
 
     try:
+
         if mode == "audio":
+
             cmd = [
                 YTDLP,
                 "--no-playlist",
                 "-x",
-                "--audio-format", "mp3",
-                "--audio-quality", "0",
-                "-o", output_template,
+                "--audio-format",
+                "mp3",
+                "--audio-quality",
+                "0",
+                "-o",
+                output_template,
                 url
             ]
+
         else:
+
             if quality == "best":
-                fmt = "bv*+ba/b"
+
+                format_string = "bv*+ba/b"
+
             else:
+
                 try:
                     height = int(quality)
-                except ValueError:
+                except:
                     height = 720
-                fmt = f"bv*[height<={height}]+ba/b[height<={height}]"
+
+                format_string = (
+                    f"bv*[height<={height}]+ba/"
+                    f"b[height<={height}]"
+                )
 
             cmd = [
                 YTDLP,
                 "--no-playlist",
-                "-f", fmt,
-                "--merge-output-format", "mp4",
-                "-o", output_template,
+                "-f",
+                format_string,
+                "--merge-output-format",
+                "mp4",
+                "-o",
+                output_template,
                 url
             ]
+
 
         result = subprocess.run(
             cmd,
@@ -73,16 +119,56 @@ def download():
             timeout=900
         )
 
+
         if result.returncode != 0:
-            err = result.stderr.strip().splitlines()
-            message = err[-1] if err else "yt-dlp could not download this video."
-            return jsonify(error=message), 500
 
-        files = [p for p in temp_dir.iterdir() if p.is_file() and not p.name.endswith((".part", ".ytdl"))]
+            error_lines = (
+                result.stderr.strip().splitlines()
+            )
+
+            error_message = (
+                error_lines[-1]
+                if error_lines
+                else "Download failed."
+            )
+
+            shutil.rmtree(
+                temp_dir,
+                ignore_errors=True
+            )
+
+            return jsonify({
+                "error": error_message
+            }), 500
+
+
+        files = [
+            file
+            for file in temp_dir.iterdir()
+            if file.is_file()
+            and not file.name.endswith(
+                (".part", ".ytdl")
+            )
+        ]
+
+
         if not files:
-            return jsonify(error="No output file was created."), 500
 
-        file_path = max(files, key=lambda p: p.stat().st_size)
+            shutil.rmtree(
+                temp_dir,
+                ignore_errors=True
+            )
+
+            return jsonify({
+                "error": "No downloaded file was created."
+            }), 500
+
+
+        file_path = max(
+            files,
+            key=lambda p: p.stat().st_size
+        )
+
 
         response = send_file(
             file_path,
@@ -90,19 +176,49 @@ def download():
             download_name=file_path.name
         )
 
+
         @response.call_on_close
         def cleanup():
-            shutil.rmtree(temp_dir, ignore_errors=True)
+            shutil.rmtree(
+                temp_dir,
+                ignore_errors=True
+            )
+
 
         return response
 
+
     except subprocess.TimeoutExpired:
-        shutil.rmtree(temp_dir, ignore_errors=True)
-        return jsonify(error="Download timed out."), 504
+
+        shutil.rmtree(
+            temp_dir,
+            ignore_errors=True
+        )
+
+        return jsonify({
+            "error": "Download timed out."
+        }), 504
+
+
     except Exception as e:
-        shutil.rmtree(temp_dir, ignore_errors=True)
-        return jsonify(error=f"Server error: {e}"), 500
+
+        shutil.rmtree(
+            temp_dir,
+            ignore_errors=True
+        )
+
+        return jsonify({
+            "error": str(e)
+        }), 500
+
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", "10000"))
-    app.run(host="0.0.0.0", port=port)
+
+    port = int(
+        os.environ.get("PORT", 10000)
+    )
+
+    app.run(
+        host="0.0.0.0",
+        port=port
+    )
